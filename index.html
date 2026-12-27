@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hemma">
+<title>Hemma i Mölndal</title>
+<style>
+:root{color-scheme:light dark;--bg:#e8eef0;--card:#fff;--ink:#14303a;--mute:#566d75;--low:#23875f;--mid:#c98a12;--high:#c4453a}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1f26;--card:#163039;--ink:#eef5f6;--mute:#9db5bc;--low:#52c795;--mid:#efb545;--high:#f07a6e}}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:-apple-system,system-ui,sans-serif;padding:max(24px,env(safe-area-inset-top)) 24px 24px}
+main{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));max-width:1100px;margin:auto}
+header,.wide{grid-column:1/-1}
+header{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap}
+#clock{font-size:64px;font-weight:200}
+section{background:var(--card);border-radius:20px;padding:24px}
+h2{font-size:18px;font-weight:600;color:var(--mute)}
+.big{font-size:76px;font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.big small{font-size:22px;font-weight:400}
+p{font-size:18px;margin-top:6px}
+input,button{font:inherit;font-size:17px;padding:10px;margin:8px 8px 0 0}summary{margin-top:12px}
+#bars,#tbars{display:flex;align-items:flex-end;gap:1px;height:200px;margin-top:16px}
+#bars i,#tbars i{flex:1;min-height:3px;cursor:pointer}
+#bars i.now{outline:3px solid var(--ink)}
+.axis{display:flex;justify-content:space-between;color:var(--mute);margin-top:6px}
+footer{grid-column:1/-1;color:var(--mute);font-size:13px}
+a{color:inherit}
+</style>
+</head>
+<body>
+<main>
+<header><div id="clock"></div><p id="date"></p></header>
+<section><h2>Elpriset just nu (SE3)</h2><div class="big" id="price">–</div><p id="level">Hämtar pris …</p><p id="stats"></p></section>
+<section><h2>Vädret i Mölndal</h2><div class="big" id="temp">–</div><p id="sky">Hämtar väder …</p><p id="more"></p></section>
+<section class="wide"><h2>Elpriset idag</h2><div id="bars"></div><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div><p id="pick">Tryck på en stapel för att se priset.</p></section>
+<section class="wide"><h2>Elpriset imorgon</h2><p id="tsum">Kommer vanligtvis efter kl 13.</p><div id="tbars"></div><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div></section>
+<section class="wide"><h2>Buss 751</h2><div id="bus"></div>
+<details id="setup"><summary>Ställ in bussen</summary><p>Autentiseringsnyckel från developer.vasttrafik.se och din hållplats. Sparas bara på den här iPaden.</p><input id="key" type="password" placeholder="Nyckel"><input id="stop" placeholder="Hållplats, t.ex. Mölndals bro"><button id="save">Spara</button></details></section>
+<footer>Spotpris inkl. 25 % moms, utan elnät, skatt och påslag. Källor: <a href="https://www.elprisetjustnu.se">Elpriset just nu.se</a> och <a href="https://open-meteo.com">Open-Meteo</a>.</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const tz='Europe/Stockholm';
+const hm=d=>new Date(d).toLocaleTimeString('sv-SE',{hour:'2-digit',minute:'2-digit',timeZone:tz});
+const ore=v=>Math.round(v*125);
+let prices=[],day='';
+const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:tz});
+function tick(){
+  $('clock').textContent=hm(Date.now());
+  $('date').textContent=new Date().toLocaleDateString('sv-SE',{weekday:'long',day:'numeric',month:'long',timeZone:tz});
+  if(day&&day!==today())loadPrices();else draw();
+}
+async function loadPrices(){
+  const d=today(),[y,m,dd]=d.split('-');
+  try{
+    const r=await fetch(`https://www.elprisetjustnu.se/api/v1/prices/${y}/${m}-${dd}_SE3.json`);
+    if(!r.ok)throw 0;
+    prices=await r.json();day=d;draw();
+  }catch(e){
+    if(day!==d){prices=[];day='';$('price').textContent='–';$('stats').textContent='';$('bars').innerHTML='';$('level').textContent='Kunde inte hämta priset. Försöker igen om 5 minuter.';}
+  }
+}
+function draw(){
+  if(!prices.length)return;
+  const v=prices.map(p=>ore(p.SEK_per_kWh)),min=Math.min(...v),max=Math.max(...v),avg=Math.round(v.reduce((a,b)=>a+b)/v.length);
+  const sorted=[...v].sort((a,b)=>a-b),lo=sorted[Math.floor(v.length/3)],hi=sorted[Math.floor(v.length*2/3)];
+  const color=x=>x<=lo?'var(--low)':x>=hi?'var(--high)':'var(--mid)';
+  const now=prices.findIndex(p=>Date.now()>=new Date(p.time_start)&&Date.now()<new Date(p.time_end));
+  if(now>=0){
+    $('price').innerHTML=`${v[now]} <small>öre/kWh</small>`;
+    $('price').style.color=color(v[now]);
+    $('level').textContent=v[now]<=lo?'Billigt jämfört med resten av dagen':v[now]>=hi?'Dyrt jämfört med resten av dagen':'Mellanpris för idag';
+  }
+  $('stats').textContent=`Lägst ${min} (kl ${hm(prices[v.indexOf(min)].time_start)}), högst ${max} (kl ${hm(prices[v.indexOf(max)].time_start)}), snitt ${avg} öre`;
+  $('bars').innerHTML='';
+  v.forEach((x,i)=>{
+    const b=document.createElement('i');
+    b.style.height=Math.max(0,x)/Math.max(max,1)*100+'%';
+    b.style.background=color(x);
+    if(i===now)b.className='now';
+    b.onclick=()=>$('pick').textContent=`Kl ${hm(prices[i].time_start)}–${hm(prices[i].time_end)}: ${x} öre/kWh`;
+    $('bars').append(b);
+  });
+}
+const sky={0:'☀️ Klart',1:'🌤️ Mest klart',2:'⛅ Halvklart',3:'☁️ Mulet',45:'🌫️ Dimma',48:'🌫️ Underkyld dimma',51:'🌦️ Lätt duggregn',53:'🌦️ Duggregn',55:'🌧️ Tätt duggregn',56:'🌧️ Underkylt duggregn',57:'🌧️ Underkylt duggregn',61:'🌦️ Lätt regn',63:'🌧️ Regn',65:'🌧️ Kraftigt regn',66:'🌧️ Underkylt regn',67:'🌧️ Underkylt regn',71:'🌨️ Lätt snöfall',73:'🌨️ Snöfall',75:'❄️ Kraftigt snöfall',77:'🌨️ Kornsnö',80:'🌦️ Lätta regnskurar',81:'🌧️ Regnskurar',82:'🌧️ Kraftiga skurar',85:'🌨️ Snöbyar',86:'❄️ Kraftiga snöbyar',95:'⛈️ Åska',96:'⛈️ Åska med hagel',99:'⛈️ Åska med hagel'};
+async function loadWeather(){
+  try{
+    const r=await fetch('https://api.open-meteo.com/v1/forecast?latitude=57.656&longitude=12.014&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&wind_speed_unit=ms&timezone=Europe%2FStockholm&forecast_days=1');
+    if(!r.ok)throw 0;
+    const {current:c,daily:d}=await r.json();
+    $('temp').textContent=Math.round(c.temperature_2m)+'°';
+    $('sky').textContent=`${sky[c.weather_code]||'Okänt väder'}, känns som ${Math.round(c.apparent_temperature)}°`;
+    $('more').textContent=`Idag ${Math.round(d.temperature_2m_min[0])}° till ${Math.round(d.temperature_2m_max[0])}°, nederbördsrisk ${d.precipitation_probability_max[0]} %, vind ${Math.round(c.wind_speed_10m)} m/s (uppmätt ${hm(Date.now())})`.replace('uppmätt','hämtat');
+  }catch(e){$('more').textContent='Kunde inte uppdatera vädret. Försöker igen om 5 minuter.';}
+}
+const load=()=>{loadPrices();loadWeather()};
+tick();load();
+setInterval(tick,15000);setInterval(load,300000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();load()}});
+
+async function loadTomorrow(){
+  const t=new Date(Date.parse(today()+'T12:00:00Z')+864e5).toISOString().slice(0,10),[y,m,d]=t.split('-');
+  try{
+    const r=await fetch(`https://www.elprisetjustnu.se/api/v1/prices/${y}/${m}-${d}_SE3.json`);
+    if(!r.ok)throw 0;
+    const list=await r.json(),v=list.map(p=>ore(p.SEK_per_kWh)),min=Math.min(...v),max=Math.max(...v);
+    $('tsum').textContent=`Lägst ${min} (kl ${hm(list[v.indexOf(min)].time_start)}), högst ${max} (kl ${hm(list[v.indexOf(max)].time_start)}), snitt ${Math.round(v.reduce((a,b)=>a+b)/v.length)} öre`;
+    $('tbars').replaceChildren(...v.map((x,i)=>{const b=document.createElement('i');b.style.height=Math.max(0,x)/Math.max(max,1)*100+'%';b.style.background='var(--mid)';b.onclick=()=>$('tsum').textContent=`Kl ${hm(list[i].time_start)}: ${x} öre/kWh`;return b}));
+  }catch(e){$('tbars').replaceChildren();$('tsum').textContent='Morgondagens pris är inte hämtat ännu. Det kommer vanligtvis efter kl 13.';}
+}
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+let key=get('vtkey'),stop=get('vtstop');
+$('key').value=key;$('stop').value=stop;
+$('setup').open=!key||!stop;
+$('save').onclick=()=>{key=$('key').value.trim();stop=$('stop').value.trim();try{localStorage.setItem('vtkey',key);localStorage.setItem('vtstop',stop)}catch(e){}loadBus()};
+const line=t=>{const p=document.createElement('p');p.textContent=t;return p};
+async function loadBus(){
+  if(!key||!stop){$('bus').replaceChildren(line('Fyll i nedan för att se avgångar.'));return}
+  try{
+    const api='https://ext-api.vasttrafik.se';
+    const t=await (await fetch(api+'/token',{method:'POST',headers:{Authorization:'Basic '+key,'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=client_credentials'})).json();
+    const get2=async u=>{const r=await fetch(api+'/pr/v4'+u,{headers:{Authorization:'Bearer '+t.access_token}});if(!r.ok)throw 0;return r.json()};
+    const area=(await get2('/locations/by-text?types=stoparea&limit=1&q='+encodeURIComponent(stop))).results[0];
+    const list=(await get2(`/stop-areas/${area.gid}/departures?limit=100&timeSpanInMinutes=180`)).results.filter(x=>x.serviceJourney.line.shortName==='751').slice(0,6);
+    $('bus').replaceChildren(line('Från '+area.name),...list.map(x=>line(`${hm(x.estimatedOtherwisePlannedTime)} mot ${x.serviceJourney.direction}${x.isCancelled?' (inställd)':''}`)));
+    if(!list.length)$('bus').append(line('Inga avgångar de närmaste tre timmarna.'));
+    $('setup').open=false;
+  }catch(e){$('bus').replaceChildren(line('Kunde inte hämta avgångar. Kontrollera nyckel och hållplats.'));}
+}
+const extra=()=>{loadTomorrow();loadBus()};
+extra();setInterval(loadTomorrow,300000);setInterval(loadBus,60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)extra()});
+</script>
+</body>
+</html>
